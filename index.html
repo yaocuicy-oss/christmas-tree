@@ -65,7 +65,7 @@ html[data-blast=on] #heart-wish{visibility:hidden}
 <details id="effects-guide"><summary hidden>手势列表</summary>
 <p class="cue-instruction">握拳即可收树。用底部箭头、左右方向键或横滑切换场景，🤟也能换下一张。</p><div id="cue-list" class="cue-list"></div>
 <div class="photo-entry"><button id="photo-open" type="button"><span aria-hidden="true">▧</span> 选择或分享照片</button></div>
-<div class="photo-entry"><button id="music-pick" type="button" title="选择只含副歌的音频片段，页面会循环播放"><span aria-hidden="true">♪</span> 选择本机歌曲</button></div>
+<div class="photo-entry"><button id="music-pick" type="button" title="选择无 DRM 的 MP3/M4A（建议只含副歌），页面会循环播放"><span aria-hidden="true">♪</span> 选择本机歌曲</button></div>
 <input type="file" id="music-file" accept="audio/*" hidden></details></aside>
 <div class="portrait-plane" data-winter-depth="1" aria-hidden="true"><div id="memory-frame" hidden><img id="memory-photo" alt="爱心中的照片"></div><p id="heart-wish"><span>Merry Christmas</span> <span>&amp; Happy New Year！</span></p></div><audio id="bgm" data-src="song.mp3" data-start="0" data-end="0" preload="none" loop hidden></audio>
 <dialog id="photo-dialog"><button class="photo-close" type="button" aria-label="关闭">×</button><h2>爱心照片</h2><p class="photo-help">选择一张照片，比心时它会出现在粉色星尘中。想把照片一起送给朋友，可以保存含照片的 HTML。</p>
@@ -315,6 +315,8 @@ Winter.theme={palettes:Object.freeze(palettes),get current(){return current;},se
   }
   async function playLocal(file){
     if(!file)return;
+    const name=String(file.name||'').toLowerCase();
+    if(file.type==='audio/x-m4p'||name.endsWith('.m4p')){Winter.showNotice?.('Apple Music 的 .m4p 带 FairPlay 保护，浏览器无法播放；请改用无 DRM 的 MP3 或 M4A');return;}
     if(file.size>48*1024*1024){Winter.showNotice?.('音频文件过大，请选择 48 MB 以内的文件');return;}
     if(songUrl)URL.revokeObjectURL(songUrl);
     songUrl=URL.createObjectURL(file);
@@ -328,7 +330,7 @@ Winter.theme={palettes:Object.freeze(palettes),get current(){return current;},se
     const ok=await switchToSong();
     if(!ok){
       songReady=false;
-      Winter.showNotice?.('这段音频无法播放，请换一个 MP3 文件');
+      Winter.showNotice?.('这段音频无法播放，请换一个无 DRM 的 MP3 或 M4A');
       await enable();
     }else{
       Winter.showNotice?.('正在循环播放本机音频');
