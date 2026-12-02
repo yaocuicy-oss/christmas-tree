@@ -67,7 +67,8 @@ html[data-blast=on] #heart-wish{visibility:hidden}
 <div class="photo-entry"><button id="photo-open" type="button"><span aria-hidden="true">▧</span> 选择或分享照片</button></div>
 <div class="photo-entry"><button id="music-pick" type="button" title="选择无 DRM 的 MP3/M4A（建议只含副歌），页面会循环播放"><span aria-hidden="true">♪</span> 选择本机歌曲</button></div>
 <input type="file" id="music-file" accept="audio/*" hidden></details></aside>
-<div class="portrait-plane" data-winter-depth="1" aria-hidden="true"><div id="memory-frame" hidden><img id="memory-photo" alt="爱心中的照片"></div><p id="heart-wish"><span>Merry Christmas</span> <span>&amp; Happy New Year！</span></p></div><audio id="bgm" data-src="song.mp3" data-start="0" data-end="0" preload="none" loop hidden></audio>
+<div class="portrait-plane" data-winter-depth="1" aria-hidden="true"><div id="memory-frame" hidden><img id="memory-photo" alt="爱心中的照片"></div><p id="heart-wish"><span>Merry Christmas</span> <span>&amp; Happy New Year！</span></p></div><!-- Background music: "Jingle Bells" by the U.S. Air Force Band of Mid-America (2020), public domain, via Wikimedia Commons -->
+<audio id="bgm" data-src="song.mp3" data-start="0" data-end="110" preload="metadata" loop hidden></audio>
 <dialog id="photo-dialog"><button class="photo-close" type="button" aria-label="关闭">×</button><h2>爱心照片</h2><p class="photo-help">选择一张照片，比心时它会出现在粉色星尘中。想把照片一起送给朋友，可以保存含照片的 HTML。</p>
 <img id="photo-thumb" class="photo-thumb" alt="所选照片" hidden><input type="file" id="photo-file" accept="image/jpeg,image/png,image/webp,image/gif,image/avif" hidden>
 <div class="photo-tools"><button id="photo-pick" type="button">选择照片</button><button id="photo-preview" type="button" disabled>预览爱心</button><button id="photo-save" type="button" disabled>保存含照片的 HTML</button><button id="photo-clear" type="button" disabled>移除照片</button></div><p id="photo-status" role="status">照片只在本机处理。</p></dialog>
