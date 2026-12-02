@@ -2012,6 +2012,7 @@ const links=[[0,1],[1,2],[2,3],[3,4],[0,5],[5,6],[6,7],[7,8],[5,9],[9,10],[10,11
 const supportedActions=new Set(['open','closed','comet','fireworks','snap','next']);
 const actionLabel=action=>window.Winter?.actions?.[action]?.label||'手势动作';
 const coarse=typeof matchMedia==='function'&&matchMedia('(pointer: coarse)').matches||(navigator.maxTouchPoints||0)>0;
+let camName='摄像头',lastHandAt=0,monitor=0,dark=0,probe=null;
 let epoch=0,pending=false,running=false,stream=null,model=null,controller=null,timer=0,progress=0,raf=0;
 const useVideoFrames=typeof video.requestVideoFrameCallback==='function'&&typeof video.cancelVideoFrameCallback==='function';
 function write(message,details=message){
@@ -2022,7 +2023,7 @@ const clear=()=>{if(ctx)ctx.clearRect(0,0,overlay.width,overlay.height);};
 const stopTracks=s=>{if(s&&s.getTracks)s.getTracks().forEach(t=>t.stop());};
 const closeModel=m=>{if(m&&typeof m.close==='function')try{const p=m.close();if(p&&p.catch)p.catch(()=>{});}catch(_){}};
 function stop(message='镜头已关闭'){
-epoch++;pending=false;running=false;clearTimeout(timer);clearInterval(progress);
+epoch++;pending=false;running=false;clearTimeout(timer);clearInterval(progress);clearInterval(monitor);dark=0;lastHandAt=0;
 if(useVideoFrames)video.cancelVideoFrameCallback(raf);else cancelAnimationFrame(raf);
 const s=stream,m=model,c=controller;stream=null;model=null;controller=null;if(c)c.abort();stopTracks(s);closeModel(m);video.srcObject=null;panel.hidden=false;clear();
 button.setAttribute('aria-pressed','false');label.textContent='开启手势';write(message,'点击开启手势，画面仅在本机处理');
@@ -2034,6 +2035,16 @@ ctx.strokeStyle='rgba(255,220,156,.78)';ctx.lineWidth=Math.max(1.5,w/260);ctx.li
 for(const [a,b]of links){ctx.moveTo(points[a].x*w,points[a].y*h);ctx.lineTo(points[b].x*w,points[b].y*h);}ctx.stroke();
 ctx.fillStyle='#fff2cb';ctx.beginPath();const radius=Math.max(2.2,w/180);
 for(const p of points){ctx.moveTo(p.x*w+radius,p.y*h);ctx.arc(p.x*w,p.y*h,radius,0,Math.PI*2);}ctx.fill();
+}
+function frameLuma(){
+try{
+  if(!probe){probe=document.createElement('canvas');probe.width=48;probe.height=36;}
+  const g=probe.getContext('2d',{willReadFrequently:true});if(!g)return -1;
+  g.drawImage(video,0,0,48,36);
+  const d=g.getImageData(0,0,48,36).data;let sum=0;
+  for(let i=0;i<d.length;i+=4)sum+=.299*d[i]+.587*d[i+1]+.114*d[i+2];
+  return sum/(48*36);
+}catch(_){return -1;}
 }
 // Landmark geometry is the primary signal; MediaPipe's canned classes only break ties.
 // A hand held to a laptop or phone camera is often foreshortened, so angles and
@@ -2125,8 +2136,8 @@ return kind?{state:'gesture',kind,points}:{state:'uncertain',points,reason:'保�
 }
 function consume(result,now,s){
 const r=interpret(result);draw(r.points);
-if(r.state==='absent'){s.candidate=null;s.frames=0;if(s.absent===null)s.absent=now;if(now-s.absent>=600)s.locked=null;write('等待手掌','举起一只手，玩法见左侧');return;}
-s.absent=null;if(r.state!=='gesture'){s.candidate=null;s.frames=0;write('手势未确定',r.reason);return;}
+if(r.state==='absent'){s.candidate=null;s.frames=0;if(s.absent===null)s.absent=now;if(now-s.absent>=600)s.locked=null;if(!s.noHand)s.noHand=now;write('等待手掌',now-s.noHand>6000?('预览框需看到整只手掌 · '+camName):('把手抬到镜头正前方 · '+camName));return;}
+s.absent=null;s.noHand=0;lastHandAt=now;if(r.state!=='gesture'){s.candidate=null;s.frames=0;write('手势未确定',r.reason);return;}
 const kind=r.kind,name=actionLabel(kind);
 if(s.locked===kind){
   s.candidate=null;
@@ -2160,8 +2171,26 @@ function watchFrames(token,s){
 }
 async function openStream(){
   const preferred={audio:false,video:{facingMode:'user',width:{ideal:640},height:{ideal:480}}};
-  try{return await navigator.mediaDevices.getUserMedia(preferred);}
-  catch(error){if(error&&error.name==='OverconstrainedError')return navigator.mediaDevices.getUserMedia({audio:false,video:true});throw error;}
+  let s;
+  try{s=await navigator.mediaDevices.getUserMedia(preferred);}
+  catch(error){
+    if(error&&error.name==='OverconstrainedError')s=await navigator.mediaDevices.getUserMedia({audio:false,video:true});
+    else throw error;
+  }
+  // macOS often lists virtual or iPhone Continuity cameras first; those show a
+  // black frame or the ceiling, so prefer the built-in lens when one exists.
+  try{
+    const devices=(await navigator.mediaDevices.enumerateDevices()).filter(d=>d.kind==='videoinput');
+    const current=s.getVideoTracks()[0]?.getSettings?.().deviceId;
+    const currentLabel=(devices.find(d=>d.deviceId===current)||{}).label||'';
+    const bad=/virtual|obs|snap camera|manycam|camtwist|epoccam|droidcam|iriun|mmhmm|iphone|ipad|continuity/i;
+    const wanted=devices.find(d=>d.deviceId!==current&&!bad.test(d.label)&&/facetime|built-?in|hd camera|usb|webcam|内置|内建/i.test(d.label));
+    if(wanted&&bad.test(currentLabel)){
+      stopTracks(s);
+      s=await navigator.mediaDevices.getUserMedia({audio:false,video:{deviceId:{exact:wanted.deviceId},width:{ideal:640},height:{ideal:480}}});
+    }
+  }catch(_){}
+  return s;
 }
 function waitMetadata(){
   if(video.readyState>=1)return Promise.resolve();
@@ -2197,9 +2226,18 @@ await Promise.all([acquire,load]);if(token!==epoch)return;
 video.muted=true;video.setAttribute('playsinline','');video.srcObject=stream;await waitMetadata();
 try{await video.play();}catch(_){}
 if(token!==epoch)return;
-clearTimeout(timer);clearInterval(progress);pending=false;running=true;label.textContent='关闭手势';write('等待手掌','举起一只手，玩法见左侧');
+const track=stream.getVideoTracks()[0];if(track&&track.label)camName=track.label;
+clearTimeout(timer);clearInterval(progress);pending=false;running=true;label.textContent='关闭手势';write('等待手掌',camName+' · 把整只手掌放进取景框');
+lastHandAt=performance.now();dark=0;
+monitor=setInterval(()=>{
+  if(!running||token!==epoch)return;
+  const luma=frameLuma();if(luma<0)return;
+  if(luma<6){if(++dark>=4){stop('摄像头画面全黑，请在系统设置里确认摄像头并检查是否被遮挡');return;}}
+  else dark=0;
+  if(luma<22&&performance.now()-lastHandAt>5000)write('等待手掌','画面偏暗，请补充光线 · '+camName);
+},1500);
 stream.getVideoTracks().forEach(t=>t.addEventListener('ended',()=>{if(token===epoch)stop('镜头已断开，可使用动作按钮');}));
-const s={busy:false,last:-Infinity,videoTime:-1,errors:0,candidate:null,since:0,frames:0,locked:null,absent:null};watchFrames(token,s);
+const s={busy:false,last:-Infinity,videoTime:-1,errors:0,candidate:null,since:0,frames:0,locked:null,absent:null,noHand:0};watchFrames(token,s);
 }catch(error){
   if(token!==epoch)return;
   const reasons={
