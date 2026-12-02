@@ -1342,7 +1342,7 @@ const vertex=`
 precision highp float;
 attribute vec2 source;attribute vec2 greeting;attribute vec2 bridgeOffset;attribute vec3 pigment;attribute vec3 seed;
 uniform vec2 resolution;uniform vec4 geometry;uniform float progress;uniform float clock;uniform float dpr;uniform float trail;uniform float calm;uniform float heart;uniform float fieldMix;uniform float motion;uniform float bridge;
-uniform vec3 tones[8];uniform float grainAlpha;
+uniform vec3 tones[8];uniform float grainAlpha;uniform float pass;
 varying vec3 color;varying float opacity;varying float rare;
 vec2 positionAt(float p,float tm){
   p=clamp((p-${flightGate})/(1.-${flightGate}),0.,1.);
@@ -1379,18 +1379,21 @@ float hx=hs*hs*hs;
 float hy=-(13.*cos(ha)-5.*cos(2.*ha)-2.*cos(3.*ha)-cos(4.*ha))/16.;
 float hwidth=resolution.x<700.?resolution.x*.43:min(resolution.x*.29,resolution.y*.43);
 vec2 rim=vec2(resolution.x*.5+hx*hwidth*hr*pulse,resolution.y*.46+hy*resolution.y*.30*hr*pulse);
-float onRim=step(fract(seed.x*7.31+seed.y*3.17+seed.z*1.73),.34);
+float onRim=step(fract(seed.x*7.31+seed.y*3.17+seed.z*1.73+pass*.37),.30)*(1.-pass);
 float inner=1.-onRim;
-float fu=pow(fract(seed.y*7.13+seed.z*2.71),.33333);
-float ft=asin(fu);
-float fs=sin(ft);
-float fx=fs*fs*fs;
-fx=fract(seed.y*19.7+seed.x*5.3)>.5?fx:-fx;
-float fy=-(13.*cos(ft)-5.*cos(2.*ft)-2.*cos(3.*ft)-cos(4.*ft))/16.;
-vec2 fillRim=vec2(resolution.x*.5+fx*hwidth*pulse,resolution.y*.46+fy*resolution.y*.30*pulse);
-float spread=1.-pow(fract(seed.x*13.7+seed.z*6.1),1.35)*.90;
+float spread=.06+sqrt(fract(seed.x*13.7+seed.z*6.1+pass*.53))*.94;
+float hf=fract(seed.y*3.13+seed.z*5.71+pass*.29)*6.2831853;
+float tf=hf+.35*sin(2.*hf);
+float fsn=sin(tf);
+float ffx=fsn*fsn*fsn;
+float ffy=-(13.*cos(tf)-5.*cos(2.*tf)-2.*cos(3.*tf)-cos(4.*tf))/16.;
+vec2 fillRim=vec2(resolution.x*.5+ffx*hwidth*pulse,resolution.y*.46+ffy*resolution.y*.30*pulse);
 vec2 hc=vec2(resolution.x*.5,resolution.y*.46+resolution.y*.30*.36);
+hc.x+=inner*(fract(seed.x*29.3+seed.y*7.7+pass*.19)-.5)*resolution.x*.05;
+hc.y+=inner*(fract(seed.y*31.7+seed.z*3.3+pass*.71)-.5)*resolution.y*.03;
 vec2 hp=mix(hc+(fillRim-hc)*spread,rim,onRim);
+hp.x+=inner*(fract(seed.y*23.1+seed.z*9.7+pass*.61)-.5)*resolution.x*.030;
+hp.y+=inner*(fract(seed.x*17.3+seed.z*13.1+pass*.43)-.5)*resolution.y*.012;
 pos=mix(pos,hp,heart)+bridgeOffset*bridge;
 float lane=floor(seed.z*4.);
 vec3 lettering=mix(tones[0],tones[4],seed.y*.83);
@@ -1401,15 +1404,15 @@ vec3 pink=seed.z<.34?tones[5]:seed.z<.75?tones[6]:tones[7];
 color=mix(color,pink,heart);
 rare=step(.992,seed.y);
 color=mix(color,tones[4],rare*.68*(1.-sin(progress*3.14159265)));
-opacity=grainAlpha*(.68+seed.y*.32)*exp(-trail*.59)*(1.+.40*heart)*(1.-.30*inner*(1.-spread));
+opacity=grainAlpha*(.68+seed.y*.32)*exp(-trail*.59)*(1.+.40*heart)*(1.+.05*inner);
 float depth=.5+.5*sin(seed.x*6.28318+lane);
 float ribbonSize=1.15+pow(seed.y,3.)*7.+depth*1.05;
 float spark=sin(clamp((progress-${flightGate})/(1.-${flightGate}),0.,1.)*3.14159265)*(1.-heart);
-gl_PointSize=dpr*mix(.76,1.,max(max(fieldMix,heart),step(.82,seed.z)))*(ribbonSize+rare*15.)*(1.-trail*.10)*(1.+.50*spark)*(1.+.55*heart)*(1.-.20*inner*(1.-spread));
+gl_PointSize=dpr*mix(.76,1.,max(max(fieldMix,heart),step(.82,seed.z)))*(ribbonSize+rare*15.)*(1.-trail*.10)*(1.+.50*spark)*(1.+.55*heart)*(1.+.18*inner);
 gl_Position=vec4(pos.x/resolution.x*2.-1.,1.-pos.y/resolution.y*2.,0.,1.);
 }`;
 const fragment=`precision mediump float;varying vec3 color;varying float opacity;varying float rare;void main(){vec2 q=gl_PointCoord*2.-1.;float r=dot(q,q);if(r>1.)discard;float halo=exp(-r*4.2);float core=exp(-r*32.);float rays=(exp(-abs(q.x)*45.)+exp(-abs(q.y)*45.))*exp(-r*3.)*rare;float alpha=(halo*.30+core*.8+rays*.35)*opacity;gl_FragColor=vec4(color*alpha,alpha);}`;
-function setupGPU(){if(!gl)return;try{function shader(type,src){let sh=gl.createShader(type);gl.shaderSource(sh,src);gl.compileShader(sh);if(!gl.getShaderParameter(sh,gl.COMPILE_STATUS))throw Error(gl.getShaderInfoLog(sh));return sh;}program=gl.createProgram();gl.attachShader(program,shader(gl.VERTEX_SHADER,vertex));gl.attachShader(program,shader(gl.FRAGMENT_SHADER,fragment));gl.linkProgram(program);if(!gl.getProgramParameter(program,gl.LINK_STATUS))throw Error('Particle shader link failed');gl.useProgram(program);buffer=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,buffer);for(const [name,size,offset] of [['source',2,0],['pigment',3,8],['seed',3,20]]){const a=gl.getAttribLocation(program,name);gl.enableVertexAttribArray(a);gl.vertexAttribPointer(a,size,gl.FLOAT,false,32,offset);}greetingBuffer=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,greetingBuffer);const attr=gl.getAttribLocation(program,'greeting');gl.enableVertexAttribArray(attr);gl.vertexAttribPointer(attr,2,gl.FLOAT,false,0,0);bridgeBuffer=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,bridgeBuffer);const ba=gl.getAttribLocation(program,'bridgeOffset');gl.enableVertexAttribArray(ba);gl.vertexAttribPointer(ba,2,gl.FLOAT,false,0,0);for(const name of ['tones[0]','grainAlpha','resolution','geometry','progress','clock','dpr','trail','calm','heart','fieldMix','motion','bridge'])uniforms[name]=gl.getUniformLocation(program,name);gl.enable(gl.BLEND);gl.blendFuncSeparate(gl.ONE,gl.ONE_MINUS_SRC_ALPHA,gl.ONE,gl.ONE_MINUS_SRC_ALPHA);gl.clearColor(0,0,0,0);}catch(e){gl=null;gpuCanvas.style.display='none';}}
+function setupGPU(){if(!gl)return;try{function shader(type,src){let sh=gl.createShader(type);gl.shaderSource(sh,src);gl.compileShader(sh);if(!gl.getShaderParameter(sh,gl.COMPILE_STATUS))throw Error(gl.getShaderInfoLog(sh));return sh;}program=gl.createProgram();gl.attachShader(program,shader(gl.VERTEX_SHADER,vertex));gl.attachShader(program,shader(gl.FRAGMENT_SHADER,fragment));gl.linkProgram(program);if(!gl.getProgramParameter(program,gl.LINK_STATUS))throw Error('Particle shader link failed');gl.useProgram(program);buffer=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,buffer);for(const [name,size,offset] of [['source',2,0],['pigment',3,8],['seed',3,20]]){const a=gl.getAttribLocation(program,name);gl.enableVertexAttribArray(a);gl.vertexAttribPointer(a,size,gl.FLOAT,false,32,offset);}greetingBuffer=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,greetingBuffer);const attr=gl.getAttribLocation(program,'greeting');gl.enableVertexAttribArray(attr);gl.vertexAttribPointer(attr,2,gl.FLOAT,false,0,0);bridgeBuffer=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,bridgeBuffer);const ba=gl.getAttribLocation(program,'bridgeOffset');gl.enableVertexAttribArray(ba);gl.vertexAttribPointer(ba,2,gl.FLOAT,false,0,0);for(const name of ['tones[0]','grainAlpha','resolution','geometry','progress','clock','dpr','trail','calm','heart','fieldMix','motion','bridge','pass'])uniforms[name]=gl.getUniformLocation(program,name);gl.enable(gl.BLEND);gl.blendFuncSeparate(gl.ONE,gl.ONE_MINUS_SRC_ALPHA,gl.ONE,gl.ONE_MINUS_SRC_ALPHA);gl.clearColor(0,0,0,0);}catch(e){gl=null;gpuCanvas.style.display='none';}}
 setupGPU();gpuCanvas.addEventListener('webglcontextlost',e=>{e.preventDefault();gl=null;software=true;gpuCanvas.style.display='none';});
 const spriteAtlas=document.createElement('canvas');spriteAtlas.width=192;spriteAtlas.height=32;{const g=spriteAtlas.getContext('2d');for(let i=0;i<6;i++){const x=i*32+16,gr=g.createRadialGradient(x,16,0,x,16,16);gr.addColorStop(0,['#ffe8b4','#ffaca9','#c2fbff','#ffb9d6','#ffc4e3','#fff5f9'][i]);gr.addColorStop(.18,['#ecb345dd','#d92749dd','#5ed9f0dd','#f12b6cdd','#ee75b8dd','#eed4eadd'][i]);gr.addColorStop(1,['#be7a1700','#aa163500','#2294c700','#bd165900','#b9479000','#d998bb00'][i]);g.fillStyle=gr;g.fillRect(i*32,0,32,32);}}
 function galaxyPoint(q,tm){
@@ -1425,7 +1428,7 @@ function prepareLow(){
     lowParticles.push({x:particleData[i],y:particleData[i+1],a:particleData[i+5]*TAU,depth:particleData[i+6],seed:particleData[i+7],index:i,tint:nearestTone(particleData[i+2],particleData[i+3],particleData[i+4]),tx:greetingData[i/4],ty:greetingData[i/4+1]});
   }
 }
-function position2D(q,tm,progress=p) {
+function position2D(q,tm,progress=p,pass=0) {
   progress=flightPhase(progress);
   const tier=Math.floor(clamp(q.y/H)*9),local=clamp(progress+Math.sin(progress*PI)*(.08*(q.depth-.5)-.04*Math.sin(tier*1.7))),k=ease(local),halo=ease(clamp((q.seed-.82)/.12)),drift=reduced?0:.5+halo*4;
   const gp=galaxyPoint(q,tm),gx=mix(q.tx+Math.sin(tm*.65+q.a/TAU*21)*drift,gp.x,fieldMix),gy=mix(q.ty+Math.cos(tm*.52+q.depth*23)*drift,gp.y,fieldMix);
@@ -1437,13 +1440,13 @@ function position2D(q,tm,progress=p) {
     const bt=((tm/1.7)%1+1)%1,beat=Math.exp(-bt*12)+.55*Math.exp(-Math.max(0,bt-.16)*13),pulse=1+.045*beat;
     const rimX=W*.5+Math.sin(a)**3*(layout.mobile?W*.43:Math.min(W*.29,H*.43))*r*pulse;
     const rimY=H*.46-(13*Math.cos(a)-5*Math.cos(2*a)-2*Math.cos(3*a)-Math.cos(4*a))/16*H*.30*r*pulse;
-    const onRim=(q.seed*13+q.depth*7)%1<.34;
-    const ft=Math.asin(Math.pow((q.seed*7.13+q.depth*2.71)%1,1/3)),fsin=Math.sin(ft);
-    const fx=((q.seed*19.7+(q.a/TAU)*5.3)%1)>.5?fsin**3:-(fsin**3);
-    const fy=-(13*Math.cos(ft)-5*Math.cos(2*ft)-2*Math.cos(3*ft)-Math.cos(4*ft))/16;
-    const fillX=W*.5+fx*(layout.mobile?W*.43:Math.min(W*.29,H*.43))*pulse,fillY=H*.46+fy*H*.30*pulse;
-    const spread=1-Math.pow((q.seed*13.7+q.depth*6.1)%1,1.35)*.9,hcx=W*.5,hcy=H*.46+H*.30*.36;
-    const tx=onRim?rimX:hcx+(fillX-hcx)*spread,ty=onRim?rimY:hcy+(fillY-hcy)*spread;
+    const onRim=!pass&&(q.seed*13+q.depth*7+pass*.37)%1<.30;
+    const spread=.06+Math.sqrt((q.seed*13.7+q.depth*6.1+pass*.53)%1)*.94,hcx=W*.5,hcy=H*.46+H*.30*.36;
+    const hf=((q.seed*3.13+q.depth*5.71+pass*.29)%1)*TAU,ft=hf+.35*Math.sin(2*hf),fsn=Math.sin(ft);
+    const fillX=W*.5+fsn**3*(layout.mobile?W*.43:Math.min(W*.29,H*.43))*pulse,fillY=H*.46-(13*Math.cos(ft)-5*Math.cos(2*ft)-2*Math.cos(3*ft)-Math.cos(4*ft))/16*H*.30*pulse;
+    const jx=onRim?0:((q.seed*23.1+q.depth*9.7+pass*.61)%1-.5)*W*.030,jy=onRim?0:((q.seed*17.3+q.depth*13.1+pass*.43)%1-.5)*H*.012;
+    const ccx=hcx+(onRim?0:((q.seed*29.3+q.depth*7.7+pass*.19)%1-.5)*W*.05),ccy=hcy+(onRim?0:((q.seed*31.7+q.depth*3.3+pass*.71)%1-.5)*H*.03);
+    const tx=(onRim?rimX:ccx+(fillX-ccx)*spread)+jx,ty=(onRim?rimY:ccy+(fillY-ccy)*spread)+jy;
     x=mix(x,tx,heartShape());y=mix(y,ty,heartShape());
   }
   return {x:x+(q.bx||0)*bridge,y:y+(q.by||0)*bridge};
@@ -1479,23 +1482,25 @@ function drawParticles(layerAlpha){
     gpuCanvas.style.opacity=String(layerAlpha);if(visible<=.001)return;
     gl.clear(gl.COLOR_BUFFER_BIT);gl.useProgram(program);gl.uniform2f(uniforms.resolution,W,H);
     gl.uniform4f(uniforms.geometry,W*.5,H*.48,W*(layout.mobile?.39:.235),H*.32);
-    gl.uniform1f(uniforms.grainAlpha,released());gl.uniform1f(uniforms.progress,p);gl.uniform1f(uniforms.bridge,bridge);gl.uniform1f(uniforms.motion,reduced?0:transitionMotion);gl.uniform1f(uniforms.heart,hp);gl.uniform1f(uniforms.fieldMix,fieldMix);
+    gl.uniform1f(uniforms.grainAlpha,released());gl.uniform1f(uniforms.progress,p);gl.uniform1f(uniforms.bridge,bridge);gl.uniform1f(uniforms.motion,reduced?0:transitionMotion);gl.uniform1f(uniforms.heart,hp);gl.uniform1f(uniforms.fieldMix,fieldMix);gl.uniform1f(uniforms.pass,0);
     gl.uniform1f(uniforms.calm,reduced?1:0);gl.uniform1f(uniforms.clock,reduced?0:particleClock);gl.uniform1f(uniforms.dpr,gpuD);
     const count=Math.floor(particleCount*quality),moving=!reduced&&p>.006&&p<.994;
     for(let tail=moving?(quality>.7?3:1):0;tail>=0;tail--){gl.uniform1f(uniforms.trail,tail);gl.drawArrays(gl.POINTS,0,count);}
+    if(hp>.02){gl.uniform1f(uniforms.trail,0);gl.uniform1f(uniforms.pass,1);gl.drawArrays(gl.POINTS,0,count);gl.uniform1f(uniforms.pass,0);}
   }else if(visible>.001){
     const tm=reduced?0:particleClock;ctx.save();
     const streak=flightPhase(p)>0&&p<.988&&!reduced;
     const recolor=ease(clamp((p-.07)/.22)),settleColor=ease(clamp((p-.63)/.32))*(1-fieldMix);
-    for(const q of lowParticles){
-      const pt=position2D(q,tm),band=bloomTile(q.seed),letter=q.seed<.55?0:q.seed<.80?4:1;
+    const passes=hp>.02?2:1;
+    for(let pass=0;pass<passes;pass++)for(const q of lowParticles){
+      const pt=position2D(q,tm,p,pass),band=bloomTile(q.seed),letter=q.seed<.55?0:q.seed<.80?4:1;
       let base=band,tile=band,blend=0;
       if(hp>0){base=p>.65?letter:p<.1?q.tint:band;tile=5+Math.min(2,Math.floor(q.seed*3));blend=hp;}
       else if(recolor<1){base=q.tint;tile=band;blend=recolor;}
       else if(settleColor>0){tile=letter;blend=settleColor;}
       const size=(3.1+q.depth*q.depth*6.8)*(1+.47*Math.sin(flightPhase(p)*PI)*(1-hp));
       if(streak&&q.depth>.64){
-        const past=position2D(q,tm-.045,clamp(p-transitionMotion*.020));
+        const past=position2D(q,tm-.045,clamp(p-transitionMotion*.020),pass);
         ctx.globalAlpha=visible*.30;
         line(ctx,past.x,past.y,pt.x,pt.y,festiveColors[band],.65+q.depth*.5);
       }
