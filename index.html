@@ -1724,17 +1724,25 @@ async function unpack(encoded) {
   const bytes = new Blob([binary]).stream().pipeThrough(new DecompressionStream('gzip'));
   return new Uint8Array(await new Response(bytes).arrayBuffer());
 }
+async function createRecognizer(delegate, wasmBinary, modelAssetBuffer) {
+  const canvas = new OffscreenCanvas(1, 1);
+  return self.winterVision.GestureRecognizer.createFromOptions(
+    {wasmLoaderPath:'', wasmBinaryPath:'embedded.wasm'},
+    {baseOptions:{modelAssetBuffer,delegate},canvas,runningMode:'VIDEO',
+     numHands:1,minHandDetectionConfidence:.35,minHandPresenceConfidence:.35,
+     minTrackingConfidence:.4});
+}
 self.onmessage = async ({data}) => {
   try {
     if (data.type === 'init') {
       const [wasmBinary, modelAssetBuffer] = await Promise.all([unpack(data.wasm), unpack(data.model)]);
       self.Module = {wasmBinary};
-      const canvas = new OffscreenCanvas(1, 1);
-      recognizer = await self.winterVision.GestureRecognizer.createFromOptions(
-        {wasmLoaderPath:'', wasmBinaryPath:'embedded.wasm'},
-        {baseOptions:{modelAssetBuffer,delegate:'CPU'},canvas,runningMode:'VIDEO',
-         numHands:1,minHandDetectionConfidence:.45,minHandPresenceConfidence:.45,
-         minTrackingConfidence:.5});
+      let lastError = null;
+      for (const delegate of ['CPU','GPU']) {
+        try { recognizer = await createRecognizer(delegate, wasmBinary, modelAssetBuffer); lastError = null; break; }
+        catch (error) { lastError = error; recognizer = null; }
+      }
+      if (!recognizer) throw lastError || new Error('手势模型初始化失败');
       self.postMessage({type:'ready'});
     } else if (data.type === 'frame') {
       try {
@@ -1933,8 +1941,9 @@ Runtime: https://www.npmjs.com/package/@mediapipe/tasks-vision/v/0.10.21
 <script>// Each camera session owns its worker, WASM heap, and at most one frame in flight.
 Winter.loadGestureModel = async function loadGestureModel(signal) {
   if(!window.Worker || !window.OffscreenCanvas || !window.DecompressionStream || !window.createImageBitmap) {
-    throw new Error('当前浏览器缺少本地识别组件，请用新版 Chrome 或 Edge');
+    throw new Error('当前浏览器缺少本地识别组件，请使用新版 Chrome/Edge，或 iOS 16.4+ 的 Safari');
   }
+  const coarse = typeof matchMedia==='function' && (matchMedia('(pointer: coarse)').matches || (navigator.maxTouchPoints||0)>0);
   const source = document.getElementById('vision-worker').textContent;
   const url = URL.createObjectURL(new Blob([source], {type:'text/javascript'}));
   let worker;
@@ -1972,12 +1981,18 @@ Winter.loadGestureModel = async function loadGestureModel(signal) {
   if(signal?.aborted)cancel();
   try {
     await exchange({type:'init',wasm:document.getElementById('vision-wasm').textContent,
-      model:document.getElementById('vision-model').textContent},[],60000);
+      model:document.getElementById('vision-model').textContent},[],coarse?150000:90000);
     return {
       async predict(video,timestamp) {
-        const bitmap = await createImageBitmap(video);
+        let bitmap;
+        if(coarse){
+          try{bitmap=await createImageBitmap(video,{resizeWidth:384});}
+          catch(_){bitmap=await createImageBitmap(video);}
+        } else {
+          bitmap = await createImageBitmap(video);
+        }
         if(closed || pending) {bitmap.close();throw new Error('识别器忙或已关闭');}
-        try{return await exchange({type:'frame',frame:bitmap,timestamp},[bitmap],10000);}
+        try{return await exchange({type:'frame',frame:bitmap,timestamp},[bitmap],coarse?20000:12000);}
         finally{bitmap.close();}
       },
       close
@@ -1996,7 +2011,8 @@ const overlay=document.createElement('canvas');overlay.setAttribute('aria-hidden
 const links=[[0,1],[1,2],[2,3],[3,4],[0,5],[5,6],[6,7],[7,8],[5,9],[9,10],[10,11],[11,12],[9,13],[13,14],[14,15],[15,16],[13,17],[0,17],[17,18],[18,19],[19,20]];
 const supportedActions=new Set(['open','closed','comet','fireworks','snap','next']);
 const actionLabel=action=>window.Winter?.actions?.[action]?.label||'手势动作';
-let epoch=0,pending=false,running=false,stream=null,model=null,controller=null,timer=0,raf=0;
+const coarse=typeof matchMedia==='function'&&matchMedia('(pointer: coarse)').matches||(navigator.maxTouchPoints||0)>0;
+let epoch=0,pending=false,running=false,stream=null,model=null,controller=null,timer=0,progress=0,raf=0;
 const useVideoFrames=typeof video.requestVideoFrameCallback==='function'&&typeof video.cancelVideoFrameCallback==='function';
 function write(message,details=message){
   if(status.textContent!==message){status.textContent=message;status.dataset.alert=String(/不可用|权限|未找到|启动失败|超时|不支持|无法|断开|占用/.test(message));}
@@ -2006,8 +2022,7 @@ const clear=()=>{if(ctx)ctx.clearRect(0,0,overlay.width,overlay.height);};
 const stopTracks=s=>{if(s&&s.getTracks)s.getTracks().forEach(t=>t.stop());};
 const closeModel=m=>{if(m&&typeof m.close==='function')try{const p=m.close();if(p&&p.catch)p.catch(()=>{});}catch(_){}};
 function stop(message='镜头已关闭'){
-
-epoch++;pending=false;running=false;clearTimeout(timer);
+epoch++;pending=false;running=false;clearTimeout(timer);clearInterval(progress);
 if(useVideoFrames)video.cancelVideoFrameCallback(raf);else cancelAnimationFrame(raf);
 const s=stream,m=model,c=controller;stream=null;model=null;controller=null;if(c)c.abort();stopTracks(s);closeModel(m);video.srcObject=null;panel.hidden=false;clear();
 button.setAttribute('aria-pressed','false');label.textContent='开启手势';write(message,'点击开启手势，画面仅在本机处理');
@@ -2020,23 +2035,50 @@ for(const [a,b]of links){ctx.moveTo(points[a].x*w,points[a].y*h);ctx.lineTo(poin
 ctx.fillStyle='#fff2cb';ctx.beginPath();const radius=Math.max(2.2,w/180);
 for(const p of points){ctx.moveTo(p.x*w+radius,p.y*h);ctx.arc(p.x*w,p.y*h,radius,0,Math.PI*2);}ctx.fill();
 }
+// Landmark geometry is the primary signal; MediaPipe's canned classes only break ties.
+// A hand held to a laptop or phone camera is often foreshortened, so angles and
+// palm-normalised distances are used instead of raw pixel positions.
+function metric(points){
+const aspect=(video.videoHeight||480)/(video.videoWidth||640);
+return points.map(v=>[v.x,v.y*aspect,v.z||0]);
+}
+function makeGeom(p){
+const sub=(a,b)=>a.map((v,i)=>v-b[i]);
+const dot=(a,b)=>a.reduce((s,v,i)=>s+v*b[i],0);
+const norm=a=>Math.hypot(...a);
+const dist=(a,b)=>norm(sub(p[a],p[b]));
+const angle=(a,b,c)=>{const u=sub(p[a],p[b]),v=sub(p[c],p[b]);const len=norm(u)*norm(v);return len<1e-9?0:Math.acos(Math.max(-1,Math.min(1,dot(u,v)/len)))*180/Math.PI;};
+return {sub,dot,norm,dist,angle};
+}
 function fingerShape(points){
-const aspect=(video.videoHeight||480)/(video.videoWidth||640),p=points.map(v=>[v.x,v.y*aspect,v.z||0]);
-const distance=(a,b)=>Math.hypot(...p[a].map((v,i)=>v-p[b][i]));
-const angle=(a,b,c)=>{const u=p[a].map((v,i)=>v-p[b][i]),v=p[c].map((n,i)=>n-p[b][i]);const len=Math.hypot(...u)*Math.hypot(...v);return len<1e-9?0:Math.acos(Math.max(-1,Math.min(1,u.reduce((s,n,i)=>s+n*v[i],0)/len)))*180/Math.PI;};
-if(distance(0,9)<.025)return null;
-const states=[5,9,13,17].map(b=>{const pip=angle(b,b+1,b+2),dip=angle(b+1,b+2,b+3),tip=distance(0,b+3),mid=distance(0,b+1);
-if(pip>150&&dip>145&&tip>mid*1.08)return 1;
-if(pip<145&&tip<mid*1.18)return -1;return 0;});
+if(!points||points.length!==21)return null;
+const p=metric(points),{dist,angle}=makeGeom(p);
+if(dist(0,9)<.018)return null;
+const states=[5,9,13,17].map(b=>{
+  const pip=angle(b,b+1,b+2),dip=angle(b+1,b+2,b+3),tip=dist(0,b+3),mid=dist(0,b+1);
+  if(pip>142&&dip>138&&tip>mid*1.05)return 1;
+  if(pip<152&&tip<mid*1.16)return -1;
+  return 0;});
 return {extended:states.filter(x=>x===1).length,folded:states.filter(x=>x===-1).length,states};
 }
-// Custom poses use palm lengths, not pixels, and a wrist-to-middle-MCP axis.
-// This keeps thresholds stable across hand sizes, mirror views and in-plane turns.
+// Thumb needs its own test: it leaves the palm sideways and is invisible to the
+// four-finger count, which is why thumbs-up used to read as a fist.
+function thumbInfo(points){
+if(!points||points.length!==21)return null;
+const p=metric(points),{dist,angle}=makeGeom(p);
+const base=dist(0,9)||1e-6;
+const straight=angle(2,3,4);
+const extended=straight>145;
+const dx=p[4][0]-p[2][0],dy=p[2][1]-p[4][1];
+const up=extended&&dy>base*.10&&Math.abs(dx)<dy*.95;
+const across=dist(4,5)<base*.55;
+return {extended:extended&&!across,up:up&&!across};
+}
 function customFeatures(points){
 if(!points||points.length!==21||points.some(p=>!p||![p.x,p.y,p.z??0].every(Number.isFinite)))return null;
 const aspect=(video.videoHeight||480)/(video.videoWidth||640),p=points.map(v=>[v.x,v.y*aspect,v.z||0]);
 const sub=(a,b)=>a.map((v,i)=>v-b[i]),dot=(a,b)=>a.reduce((s,v,i)=>s+v*b[i],0),norm=a=>Math.hypot(...a);
-const axis=sub(p[9],p[0]),length=norm(axis);if(length<.025)return null;const unit=axis.map(v=>v/length);
+const axis=sub(p[9],p[0]),length=norm(axis);if(length<.02)return null;const unit=axis.map(v=>v/length);
 const dist=(a,b)=>norm(sub(p[a],p[b]))/length,forward=i=>dot(sub(p[i],p[0]),unit)/length;
 const shape=fingerShape(points);if(!shape)return null;const states=shape.states;
 // Crossed finger hearts can separate the two tips while their distal segments
@@ -2047,36 +2089,38 @@ const a=dot(u,u),b=dot(u,v),c=dot(v,v),d=dot(u,w),e=dot(v,w),den=a*c-b*b;
 const pointGap=(point,start,end)=>{const ab=sub(end,start),ap=sub(point,start),t=Math.max(0,Math.min(1,dot(ap,ab)/Math.max(1e-9,dot(ab,ab))));return norm(ap.map((n,i)=>n-ab[i]*t))/length;};
 let crossing=Math.min(pointGap(projected[3],projected[7],projected[8]),pointGap(projected[4],projected[7],projected[8]),pointGap(projected[7],projected[3],projected[4]),pointGap(projected[8],projected[3],projected[4]));
 if(den>1e-12){const s=(b*e-c*d)/den,t=(a*e-b*d)/den;if(s>=0&&s<=1&&t>=0&&t<=1)crossing=Math.min(crossing,norm(w.map((n,i)=>n+s*u[i]-t*v[i]))/length);}
-const heartContact=dist(4,8)<.32||(dist(4,8)<.70&&crossing<.30&&Math.abs(forward(4)-forward(8))<.35);
-const heart=heartContact&&dist(4,12)>.38&&forward(4)>1.18&&forward(8)>1.18&&
-  forward(8)-forward(5)>.18&&forward(4)-forward(3)>.06&&
+const heartContact=dist(4,8)<.38||(dist(4,8)<.78&&crossing<.34&&Math.abs(forward(4)-forward(8))<.40);
+const heart=heartContact&&dist(4,12)>.15&&forward(4)>1.05&&forward(8)>1.05&&
+  forward(8)-forward(5)>.10&&forward(4)-forward(3)>.02&&
   states.slice(1).filter(x=>x===-1).length>=2&&states.slice(1).every(x=>x!==1)&&
-  Math.max(forward(12),forward(16),forward(20))<1.23;
+  Math.max(forward(12),forward(16),forward(20))<1.30;
 return {heart};
 }
+const classAction={Open_Palm:'open',Closed_Fist:'closed',Pointing_Up:'comet',Victory:'snap',Thumb_Up:'fireworks',ILoveYou:'next'};
 function interpret(result){
 const hands=result&&result.landmarks||[];if(!hands.length)return {state:'absent'};
 if(hands.length!==1)return {state:'uncertain',reason:'请让镜头中只保留一只手'};
 const points=hands[0];
 if(!Array.isArray(points)||points.length!==21||points.some(p=>!p||![p.x,p.y,p.z===undefined?0:p.z].every(Number.isFinite)))return {state:'uncertain',reason:'手部追踪不完整，请增加照明并保持手部可见'};
-const shape=fingerShape(points),categories=result.gestures&&result.gestures[0]||[],top=categories.reduce((a,b)=>!a||b.score>a.score?b:a,null);
-if(!(top?.categoryName==='ILoveYou'&&top.score>=.40)&&window.Winter?.actions?.heart?.gesture==='Finger_Heart'&&customFeatures(points)?.heart)return {state:'gesture',kind:'heart',points};
-if(!shape||!top||!Number.isFinite(top.score))return {state:'uncertain',points,reason:'已检测到手，姿势还不确定；请保持手势片刻'};
-const strong=top.score>=.88;
-const noCompetingAction=categories.every(c=>c===top||c.categoryName==='None'||c.score<top.score*.5);
-const clearPalm=top.score>=.40&&shape.extended===4&&shape.folded===0&&noCompetingAction;
-const open=top.categoryName==='Open_Palm'&&(clearPalm||(top.score>=.55&&(strong?shape.extended>=2&&shape.folded<=1:shape.extended>=3&&shape.folded<=1)));
-const closed=top.categoryName==='Closed_Fist'&&top.score>=.55&&(strong?shape.folded>=1&&shape.extended<=1:shape.folded>=3&&shape.extended<=1);
-const configured=Object.entries(window.Winter?.actions||{}).find(([key,a])=>supportedActions.has(key)&&a.gesture===top.categoryName)?.[0];
-let kind=open&&configured==='open'?'open':closed&&configured==='closed'?'closed':null;
-// The official gesture class is primary. Geometry is deliberately tolerant of
-// occluded/foreshortened fingers and only corroborates lower-confidence classes.
-if(top.score>=.55){
-  if(configured==='snap'&&top.categoryName==='Victory'&&(top.score>=.75||(shape.extended>=1&&shape.extended<=3&&shape.folded>=1)))kind='snap';
-  if(configured==='comet'&&top.categoryName==='Pointing_Up'&&(top.score>=.75||(shape.extended>=1&&shape.extended<=2&&shape.folded>=1)))kind='comet';
-  if(configured==='fireworks'&&top.categoryName==='Thumb_Up'&&(top.score>=.75||(shape.folded>=2&&shape.extended<=1)))kind='fireworks';
-  if(configured==='next'&&top.categoryName==='ILoveYou'&&(top.score>=.75||(shape.states[0]!==-1&&shape.states[3]!==-1&&shape.folded>=1)))kind='next';
-}
+const categories=result.gestures&&result.gestures[0]||[];const top=categories.reduce((a,b)=>!a||b.score>a.score?b:a,null);
+const cls=top&&top.categoryName,score=top&&Number.isFinite(top.score)?top.score:0;
+if(window.Winter?.actions?.heart?.gesture==='Finger_Heart'&&customFeatures(points)?.heart)return {state:'gesture',kind:'heart',points};
+const shape=fingerShape(points);
+if(!shape)return {state:'uncertain',points,reason:'请把手靠近镜头，保持手掌完整可见'};
+const st=shape.states,ext=shape.extended,fold=shape.folded,thumb=thumbInfo(points)||{extended:false,up:false};
+const clsAction=classAction[cls]&&supportedActions.has(classAction[cls])?classAction[cls]:null;
+let kind=null;
+// Geometry candidates stay tolerant of foreshortening: one unknown finger is
+// allowed in the "folded" group when the remaining fingers are unambiguous.
+if(ext>=3&&fold===0)kind='open';
+else if(ext===2&&st[0]===1&&st[1]===1&&fold>=2)kind='snap';
+else if(ext===2&&st[0]===1&&st[3]===1&&st[1]!==1&&st[2]!==1)kind='next';
+else if(ext===1&&st[0]===1&&fold>=2)kind='comet';
+else if(ext===0&&thumb.up&&fold>=3)kind='fireworks';
+else if(ext<=1&&fold>=3&&!thumb.up)kind='closed';
+// Classifier is only consulted when geometry is ambiguous or missed entirely.
+if(!kind&&clsAction&&score>=.80&&(clsAction!=='open'||ext>=2)&&(clsAction!=='closed'||fold>=2)&&(clsAction!=='fireworks'||thumb.extended))kind=clsAction;
+if(kind==='snap'&&clsAction==='comet'&&score>=.85&&st[1]===0)kind='comet';
 return kind?{state:'gesture',kind,points}:{state:'uncertain',points,reason:'保持手势片刻，玩法见左侧'};
 }
 function consume(result,now,s){
@@ -2091,7 +2135,10 @@ if(s.locked===kind){
   return;
 }
 if(s.candidate!==kind){s.candidate=kind;s.since=now;s.frames=0;}s.frames++;
-const quick=kind==='open'||kind==='closed';if(now-s.since<(quick?240:kind==='heart'?650:620)||s.frames<(quick?3:5)){write('正在识别：'+name+'…','保持片刻即可确认');return;}
+const quick=kind==='open'||kind==='closed';
+const hold=quick?(coarse?260:240):kind==='heart'?(coarse?600:650):(coarse?520:620);
+const need=quick?(coarse?2:3):(coarse?3:5);
+if(now-s.since<hold||s.frames<need){write('正在识别：'+name+'…','保持片刻即可确认');return;}
 s.locked=kind;s.candidate=null;s.frames=0;write('已识别：'+name,kind==='closed'?'圣诞树已收拢，换个手势继续探索':'换个手势，继续探索');
 if(window.Winter&&typeof Winter.act==='function')Winter.act(kind);
 }
@@ -2106,10 +2153,23 @@ function watchFrames(token,s){
     if(!running||token!==epoch)return;
     raf=useVideoFrames?video.requestVideoFrameCallback(tick):requestAnimationFrame(tick);
     const mediaTime=metadata?.mediaTime??video.currentTime;
-    if(s.busy||video.readyState<2||!video.videoWidth||mediaTime===s.videoTime||now-s.last<95)return;
+    if(s.busy||video.readyState<2||!video.videoWidth||mediaTime===s.videoTime||now-s.last<(coarse?120:95))return;
     s.last=now;s.videoTime=mediaTime;void infer(now,token,s);
   }
   raf=useVideoFrames?video.requestVideoFrameCallback(tick):requestAnimationFrame(tick);
+}
+async function openStream(){
+  const preferred={audio:false,video:{facingMode:'user',width:{ideal:640},height:{ideal:480}}};
+  try{return await navigator.mediaDevices.getUserMedia(preferred);}
+  catch(error){if(error&&error.name==='OverconstrainedError')return navigator.mediaDevices.getUserMedia({audio:false,video:true});throw error;}
+}
+function waitMetadata(){
+  if(video.readyState>=1)return Promise.resolve();
+  return new Promise(resolve=>{
+    const done=()=>{video.removeEventListener('loadedmetadata',done);resolve();};
+    video.addEventListener('loadedmetadata',done);
+    setTimeout(done,3000);
+  });
 }
 button.addEventListener('click',async()=>{
 if(pending||running){stop();return;}
@@ -2117,18 +2177,27 @@ if(!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia){write('当前�
 if(!window.Winter||typeof Winter.loadGestureModel!=='function'){write('本地手势模型未就绪','可直接使用动作按钮体验互动');return;}
 const token=++epoch;controller=new AbortController();const signal=controller.signal;pending=true;panel.hidden=false;label.textContent='取消开启';button.setAttribute('aria-pressed','true');
 write('正在准备手势识别…','请允许镜头访问；模型与画面只在本机处理');
-timer=setTimeout(()=>{if(token===epoch)stop('开启等待超时，请重新开启手势');},30000);
+const started=performance.now();
+// Phones need far longer than desktops to compile the embedded WASM model.
+timer=setTimeout(()=>{if(token===epoch)stop('开启等待超时，请重新开启手势');},coarse?120000:60000);
+progress=setInterval(()=>{
+  if(token!==epoch)return;
+  const s=Math.round((performance.now()-started)/1000);
+  if(s>=8&&s<90)write('正在加载手势模型… '+s+' 秒','首次加载较慢，请保持页面在前台');
+},4000);
 try{
-const acquire=navigator.mediaDevices.getUserMedia({audio:false,video:{facingMode:'user',width:{ideal:640},height:{ideal:480}}}).then(s=>{if(token!==epoch){stopTracks(s);throw new Error('cancelled');}stream=s;return s;});
+const acquire=openStream().then(s=>{if(token!==epoch){stopTracks(s);throw new Error('cancelled');}stream=s;return s;});
 const load=Promise.resolve().then(()=>Winter.loadGestureModel(signal)).catch(error=>{
   const reason=String(error?.message||'');
   if(reason.startsWith('当前浏览器') || reason.includes('超时'))throw new Error(reason,{cause:'model'});
   if(/WebGL|context|canvas/i.test(reason))throw new Error('浏览器图形加速不可用，无法启动手势识别',{cause:'model'});
-  throw new Error('本地手势模型启动失败，请用新版 Chrome 或 Edge 打开',{cause:'model'});
+  throw new Error('本地手势模型启动失败，请用新版 Chrome、Edge 或 iOS 16.4+ 的 Safari 打开',{cause:'model'});
 }).then(m=>{if(token!==epoch){closeModel(m);throw new Error('cancelled');}if(!m||typeof m.predict!=='function'){closeModel(m);throw new Error('model unavailable');}model=m;return m;});
 await Promise.all([acquire,load]);if(token!==epoch)return;
-video.srcObject=stream;await video.play();if(token!==epoch)return;
-clearTimeout(timer);pending=false;running=true;label.textContent='关闭手势';write('等待手掌','举起一只手，玩法见左侧');
+video.muted=true;video.setAttribute('playsinline','');video.srcObject=stream;await waitMetadata();
+try{await video.play();}catch(_){}
+if(token!==epoch)return;
+clearTimeout(timer);clearInterval(progress);pending=false;running=true;label.textContent='关闭手势';write('等待手掌','举起一只手，玩法见左侧');
 stream.getVideoTracks().forEach(t=>t.addEventListener('ended',()=>{if(token===epoch)stop('镜头已断开，可使用动作按钮');}));
 const s={busy:false,last:-Infinity,videoTime:-1,errors:0,candidate:null,since:0,frames:0,locked:null,absent:null};watchFrames(token,s);
 }catch(error){
