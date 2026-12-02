@@ -47,11 +47,11 @@ button,summary{font:inherit;color:inherit;cursor:pointer;touch-action:manipulati
 #memory-photo{width:auto;height:auto;max-width:min(23vw,220px);max-height:20svh;border-radius:5px}html[data-blast=on] #memory-frame{visibility:hidden}
 #photo-dialog{color:#faebfb;background:linear-gradient(145deg,#25213a,#112038);padding:20px;width:min(350px,90vw);border:1px solid #c5b8e6a6;border-radius:16px}#photo-dialog::backdrop{background:#050b1b94}#photo-dialog h2{font:400 24px/1.4 "Songti SC",SimSun,serif;margin:0}.photo-tools{display:flex;flex-wrap:wrap;gap:8px}.photo-tools button{padding:8px 12px;min-height:38px;border:1px solid #d2c7ee55;border-radius:15px;background:#313047}.photo-tools button:disabled{opacity:.45}.photo-tools button:first-child{background:#eac6df;color:#301d35}.photo-help,#photo-status{font-size:13px;line-height:1.5}.photo-close{float:right;font-size:20px;background:none;border:0}.photo-thumb{width:100%;max-height:18vh;object-fit:contain;margin:0 0 10px}
 @media(max-width:700px){#memory-photo{max-width:30vw;max-height:15svh}}
-#heart-wish{position:absolute;left:50%;top:52%;margin:0;white-space:normal;transform:translate(-50%,-50%);font:600 clamp(28px,4.4vmin,52px)/1.08 "Snell Roundhand","Snell Roundhand Black","Savoye LET","Apple Chancery","Segoe Script","Brush Script MT","URW Chancery L",cursive;letter-spacing:.015em;color:transparent;background:linear-gradient(180deg,#fffdf5 0%,#ffe9b8 32%,#ffb3d2 64%,#ff7fb6 100%);-webkit-background-clip:text;background-clip:text;-webkit-text-stroke:.8px #fff0cf;text-align:center;width:auto;max-width:min(62vmin,82vw);filter:drop-shadow(0 2px 7px #4a0322) drop-shadow(0 0 20px #ff6faecc);opacity:clamp(0,(var(--heart-alpha) - .28)/.72,1)}
+#heart-wish{position:absolute;left:50%;top:52%;margin:0;white-space:normal;transform:translate(-50%,-50%);font:600 clamp(28px,4.4vmin,52px)/1.08 "Snell Roundhand","Snell Roundhand Black","Savoye LET","Apple Chancery","Segoe Script","Brush Script MT","URW Chancery L",cursive;letter-spacing:.015em;color:transparent;background:linear-gradient(180deg,#fffdf5 0%,#ffe9b8 32%,#ffb3d2 64%,#ff7fb6 100%);-webkit-background-clip:text;background-clip:text;-webkit-text-stroke:.8px #fff0cf;text-align:center;width:max-content;max-width:min(62vmin,82vw);filter:drop-shadow(0 2px 7px #4a0322) drop-shadow(0 0 20px #ff6faecc);opacity:clamp(0,(var(--heart-alpha) - .28)/.72,1)}
 #memory-frame:not([hidden])~#heart-wish{top:62%;max-width:min(50vmin,70vw);font-size:clamp(17px,2.6vmin,28px)}
 #heart-wish span{display:block}
 html[data-blast=on] #heart-wish{visibility:hidden}
-@media(max-width:700px){#heart-wish{letter-spacing:.005em;max-width:min(80vw,86vmin)}#memory-frame:not([hidden])~#heart-wish{top:62%}}
+@media(max-width:700px){#heart-wish{letter-spacing:.005em;max-width:min(90vw,94vmin)}#memory-frame:not([hidden])~#heart-wish{top:62%}}
 
 .scene-nav{position:absolute;z-index:8;left:50%;bottom:max(18px,env(safe-area-inset-bottom));transform:translateX(-50%);display:flex;align-items:center;gap:4px;padding:4px;border:1px solid #d5e6f047;border-radius:24px;background:linear-gradient(120deg,#101b2de6,#172033dc);box-shadow:0 6px 24px #0005,inset 0 1px 0 #ffffff0c;backdrop-filter:blur(12px);white-space:nowrap}
 .scene-nav button{display:grid;place-items:center;flex:0 0 36px;width:36px;height:36px;border:0;border-radius:50%;background:transparent;color:#f4dfb6;font:26px/1 Georgia,serif;transition:background .18s,color .18s}
@@ -1378,7 +1378,19 @@ float hs=sin(ha);
 float hx=hs*hs*hs;
 float hy=-(13.*cos(ha)-5.*cos(2.*ha)-2.*cos(3.*ha)-cos(4.*ha))/16.;
 float hwidth=resolution.x<700.?resolution.x*.43:min(resolution.x*.29,resolution.y*.43);
-vec2 hp=vec2(resolution.x*.5+hx*hwidth*hr*pulse,resolution.y*.46+hy*resolution.y*.30*hr*pulse);
+vec2 rim=vec2(resolution.x*.5+hx*hwidth*hr*pulse,resolution.y*.46+hy*resolution.y*.30*hr*pulse);
+float onRim=step(fract(seed.x*7.31+seed.y*3.17+seed.z*1.73),.34);
+float inner=1.-onRim;
+float fu=pow(fract(seed.y*7.13+seed.z*2.71),.33333);
+float ft=asin(fu);
+float fs=sin(ft);
+float fx=fs*fs*fs;
+fx=fract(seed.y*19.7+seed.x*5.3)>.5?fx:-fx;
+float fy=-(13.*cos(ft)-5.*cos(2.*ft)-2.*cos(3.*ft)-cos(4.*ft))/16.;
+vec2 fillRim=vec2(resolution.x*.5+fx*hwidth*pulse,resolution.y*.46+fy*resolution.y*.30*pulse);
+float spread=1.-pow(fract(seed.x*13.7+seed.z*6.1),1.35)*.90;
+vec2 hc=vec2(resolution.x*.5,resolution.y*.46+resolution.y*.30*.36);
+vec2 hp=mix(hc+(fillRim-hc)*spread,rim,onRim);
 pos=mix(pos,hp,heart)+bridgeOffset*bridge;
 float lane=floor(seed.z*4.);
 vec3 lettering=mix(tones[0],tones[4],seed.y*.83);
@@ -1389,11 +1401,11 @@ vec3 pink=seed.z<.34?tones[5]:seed.z<.75?tones[6]:tones[7];
 color=mix(color,pink,heart);
 rare=step(.992,seed.y);
 color=mix(color,tones[4],rare*.68*(1.-sin(progress*3.14159265)));
-opacity=grainAlpha*(.68+seed.y*.32)*exp(-trail*.59)*(1.+.40*heart);
+opacity=grainAlpha*(.68+seed.y*.32)*exp(-trail*.59)*(1.+.40*heart)*(1.-.30*inner*(1.-spread));
 float depth=.5+.5*sin(seed.x*6.28318+lane);
 float ribbonSize=1.15+pow(seed.y,3.)*7.+depth*1.05;
 float spark=sin(clamp((progress-${flightGate})/(1.-${flightGate}),0.,1.)*3.14159265)*(1.-heart);
-gl_PointSize=dpr*mix(.76,1.,max(max(fieldMix,heart),step(.82,seed.z)))*(ribbonSize+rare*15.)*(1.-trail*.10)*(1.+.50*spark)*(1.+.55*heart);
+gl_PointSize=dpr*mix(.76,1.,max(max(fieldMix,heart),step(.82,seed.z)))*(ribbonSize+rare*15.)*(1.-trail*.10)*(1.+.50*spark)*(1.+.55*heart)*(1.-.20*inner*(1.-spread));
 gl_Position=vec4(pos.x/resolution.x*2.-1.,1.-pos.y/resolution.y*2.,0.,1.);
 }`;
 const fragment=`precision mediump float;varying vec3 color;varying float opacity;varying float rare;void main(){vec2 q=gl_PointCoord*2.-1.;float r=dot(q,q);if(r>1.)discard;float halo=exp(-r*4.2);float core=exp(-r*32.);float rays=(exp(-abs(q.x)*45.)+exp(-abs(q.y)*45.))*exp(-r*3.)*rare;float alpha=(halo*.30+core*.8+rays*.35)*opacity;gl_FragColor=vec4(color*alpha,alpha);}`;
@@ -1423,9 +1435,16 @@ function position2D(q,tm,progress=p) {
   if(heartProgress>0){
     const a=q.a+tm*.045,r=.80+q.seed*.20+(q.depth-.5)*.065;
     const bt=((tm/1.7)%1+1)%1,beat=Math.exp(-bt*12)+.55*Math.exp(-Math.max(0,bt-.16)*13),pulse=1+.045*beat;
-    const hx=W*.5+Math.sin(a)**3*(layout.mobile?W*.43:Math.min(W*.29,H*.43))*r*pulse;
-    const hy=H*.46-(13*Math.cos(a)-5*Math.cos(2*a)-2*Math.cos(3*a)-Math.cos(4*a))/16*H*.30*r*pulse;
-    x=mix(x,hx,heartShape());y=mix(y,hy,heartShape());
+    const rimX=W*.5+Math.sin(a)**3*(layout.mobile?W*.43:Math.min(W*.29,H*.43))*r*pulse;
+    const rimY=H*.46-(13*Math.cos(a)-5*Math.cos(2*a)-2*Math.cos(3*a)-Math.cos(4*a))/16*H*.30*r*pulse;
+    const onRim=(q.seed*13+q.depth*7)%1<.34;
+    const ft=Math.asin(Math.pow((q.seed*7.13+q.depth*2.71)%1,1/3)),fsin=Math.sin(ft);
+    const fx=((q.seed*19.7+(q.a/TAU)*5.3)%1)>.5?fsin**3:-(fsin**3);
+    const fy=-(13*Math.cos(ft)-5*Math.cos(2*ft)-2*Math.cos(3*ft)-Math.cos(4*ft))/16;
+    const fillX=W*.5+fx*(layout.mobile?W*.43:Math.min(W*.29,H*.43))*pulse,fillY=H*.46+fy*H*.30*pulse;
+    const spread=1-Math.pow((q.seed*13.7+q.depth*6.1)%1,1.35)*.9,hcx=W*.5,hcy=H*.46+H*.30*.36;
+    const tx=onRim?rimX:hcx+(fillX-hcx)*spread,ty=onRim?rimY:hcy+(fillY-hcy)*spread;
+    x=mix(x,tx,heartShape());y=mix(y,ty,heartShape());
   }
   return {x:x+(q.bx||0)*bridge,y:y+(q.by||0)*bridge};
 }
